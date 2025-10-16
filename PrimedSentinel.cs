@@ -20,9 +20,12 @@ namespace Silksong.Mods.PrimedSentinel;
 [BepInProcess("Hollow Knight Silksong.exe")]
 public class PrimedSentinel : BaseUnityPlugin
 {
-    private const int INITIAL_HP = 1800;
-    private const int PHASE_2_THRESHOLD = 1500;
-    private static int stunQuota;               //? Counter for frames where player has parried, resets to 0 when reaches 100
+    private static int INITIAL_HP = 1800;
+    private static int PHASE_2_THRESHOLD = 1500;
+    private static int PARRY_DAMAGE = 2;
+    private static int STUN_QUOTA = 100;
+    private static int PARRY_SILK_GAIN_MULTIPLIER = 1;
+    private static int stunCounter;             //? Counter for frames where player has parried, resets to 0 when reaches 100
     private static GameObject gameObj;          //? Reference to the main game object
     public static PlayMakerFSM control;         //? Reference to the boss control fsm
     private static HealthManager healthManager; //? Reference to the health manager of the boss
@@ -45,6 +48,36 @@ public class PrimedSentinel : BaseUnityPlugin
     
     private void Awake()
     {
+        INITIAL_HP = Config.Bind(
+            "Boss Settings",
+            "Initial HP",
+            1800,
+            "The total HP the boss starts with at the beginning of the fight."
+        ).Value;
+        PHASE_2_THRESHOLD = Config.Bind(
+            "Boss Settings",
+            "Phase 2 Threshold",
+            1500,
+            "When HP drops to this value, the next stun will trigger Phase 2."
+        ).Value;
+        PARRY_DAMAGE = Config.Bind(
+            "Boss Settings",
+            "Parry Damage",
+            2,
+            "Amount of damage dealt to the boss each frame the player parries."
+        ).Value;
+        STUN_QUOTA = Config.Bind(
+            "Boss Settings",
+            "Stun Quota",
+            100,
+            "How many parried frames are required to stun the boss."
+        ).Value;
+        PARRY_SILK_GAIN_MULTIPLIER = Config.Bind(
+            "Boss Settings",
+            "Parry Silk Gain Multiplier",
+            1,
+            "Multiplier for parry silk gain, by default it does nothing since its set to 1."
+        ).Value; 
         Harmony.CreateAndPatchAll(typeof(PrimedSentinel));
         Harmony.CreateAndPatchAll(typeof(Patch_SpawnObjectFromGlobalPool_OnEnter));
         StartCoroutine(WaitAndPatch());
@@ -108,7 +141,7 @@ public class PrimedSentinel : BaseUnityPlugin
         {
             //? Starting setup
             case "Battle Start":
-                stunQuota = 0;
+                stunCounter = 0;
                 phase2 = false;              
                 risingSlashedOnce = false;             
                 diveFollowUpSelected = false;
@@ -121,7 +154,7 @@ public class PrimedSentinel : BaseUnityPlugin
             //? I dont know why its handled like this but it has 2 states of recovery from a stagger, so to proof it we need both here
             case "Stun Recover":
             case "Damage Recover":
-                stunQuota = 0;
+                stunCounter = 0;
                 if (healthManager.hp <= PHASE_2_THRESHOLD && !phase2)
                 {
                     healthManager.hp = PHASE_2_THRESHOLD;
@@ -253,13 +286,11 @@ public class PrimedSentinel : BaseUnityPlugin
         }
         if (HeroController.instance.IsParrying() && !isCrossStitching && HeroController.instance.silkSpecialFSM.ActiveStateName != "Parry Stance")
         {
-            if (stunQuota % 10 == 0 && stunQuota != 0) HeroController.instance.AddSilk(1, true);
-            if (healthManager.hp > 1) healthManager.hp--;
-            stunQuota++;
-            if (stunQuota >= 100)
-            {
-                if (!phase2 && control.transform.position.y < 8 && !risingSlashing) control.SendEvent("STUN");
-            }
+            if (stunCounter % 10 == 0 && stunCounter != 0) HeroController.instance.AddSilk(1 * PARRY_SILK_GAIN_MULTIPLIER, true);
+            if (healthManager.hp > PARRY_DAMAGE) healthManager.hp -= PARRY_DAMAGE;
+            else healthManager.hp = 1;
+            stunCounter += PARRY_DAMAGE;
+            if (stunCounter >= STUN_QUOTA) if (!phase2 && control.transform.position.y < 8 && !risingSlashing) control.SendEvent("STUN");
             healthManager.SpriteFlash.FlashEnemyHit();
         }
         //? Boss invincibility logic for phase 1, and then also resets the mod variables if the boss dies, so we can replay it with godhome
@@ -285,7 +316,7 @@ public class PrimedSentinel : BaseUnityPlugin
         enable = false;                 
         control = null;                 
         healthManager = null;           
-        stunQuota = 0;                  
+        stunCounter = 0;                  
         phase2 = false;                 
         risingSlashedOnce = false;      
         diveFollowUpSelected = false;   
